@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sistema de Tickets</title>
+  <style>
+    :root {
+      --fondo: #f5f6f8;
+      --panel: #ffffff;
+      --texto: #1c2330;
+      --suave: #5b6578;
+      --linea: #d9dde5;
+      --acento: #1f5fbf;
+      --ok: #1b7f4b;
+      --error: #b3261e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+      background: var(--fondo);
+      color: var(--texto);
+      line-height: 1.5;
+    }
+    .pagina { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+    h1 { font-size: 1.6rem; margin: 0; }
+    h2 { font-size: 1.1rem; margin: 0 0 12px; }
+    .estado { display: inline-flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--suave); }
+    .punto { width: 10px; height: 10px; border-radius: 50%; background: var(--suave); }
+    .punto.en-linea { background: var(--ok); }
+    .punto.sin-conexion { background: var(--error); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    .panel { background: var(--panel); border: 1px solid var(--linea); border-radius: 8px; padding: 20px; }
+    label { display: block; font-weight: 600; font-size: .9rem; margin: 12px 0 4px; }
+    input[type=text], textarea, select {
+      width: 100%; padding: 8px 10px; font: inherit; color: inherit;
+      border: 1px solid var(--linea); border-radius: 6px; background: #fff;
+    }
+    textarea { min-height: 90px; resize: vertical; }
+    input:focus, textarea:focus, select:focus, button:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
+    .miniatura { margin-top: 8px; max-width: 100%; max-height: 160px; border: 1px solid var(--linea); border-radius: 6px; display: block; }
+    button {
+      font: inherit; font-weight: 600; cursor: pointer; border-radius: 6px; padding: 9px 16px;
+      border: 1px solid var(--acento); background: var(--acento); color: #fff; margin-top: 16px;
+    }
+    button.secundario { background: #fff; color: var(--acento); margin-top: 0; padding: 6px 12px; }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+    .aviso { margin-top: 14px; padding: 10px 12px; border-radius: 6px; font-size: .95rem; }
+    .aviso.ok { background: #e6f4ec; color: var(--ok); }
+    .aviso.error { background: #fbe9e7; color: var(--error); }
+    .cabecera-lista { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    ul.tickets { list-style: none; margin: 0; padding: 0; }
+    ul.tickets li { padding: 10px 0; border-top: 1px solid var(--linea); }
+    ul.tickets li:first-child { border-top: none; }
+    .ticket-titulo { font-weight: 600; }
+    .ticket-meta { font-size: .85rem; color: var(--suave); }
+    .vacio { color: var(--suave); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+
+  <script>
+    // Configuración 
+    var HOST    = "http://192.168.56.10";
+    var API_KEY = "fc5dc5f6a218e204b33b95c74548fd525b8e8f7d";   
+    var PROJECT = 1;
+    var TRACKER = 1;                   
+
+    var PRIORIDADES = [
+      { id: 1, nombre: "Baja" },
+      { id: 2, nombre: "Normal" },
+      { id: 3, nombre: "Alta" },
+      { id: 4, nombre: "Urgente" },
+      { id: 5, nombre: "Inmediata" }
+    ];
+
+    var h = React.createElement;
+    var useState = React.useState;
+    var useEffect = React.useEffect;
+
+    // Llamadas a la API 
+    function listarTickets() {
+      return fetch(HOST + "/issues.json?project_id=" + PROJECT + "&status_id=*&sort=id:desc", {
+        headers: { "Content-Type": "application/json", "X-Redmine-API-Key": API_KEY }
+      }).then(function (r) {
+        if (!r.ok) { throw new Error("HTTP " + r.status); }
+        return r.json();
+      });
+    }
+
+    // Paso 1
+    function subirImagen(archivo) {
+      return archivo.arrayBuffer().then(function (bytes) {
+        return fetch(HOST + "/uploads.json?filename=" + encodeURIComponent(archivo.name), {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream", "X-Redmine-API-Key": API_KEY },
+          body: bytes
+        });
+      }).then(function (r) {
+        if (!r.ok) { throw new Error("No se pudo subir la imagen (HTTP " + r.status + ")"); }
+        return r.json();
+      }).then(function (data) { return data.upload.token; });
+    }
+
+    // Paso 2
+    function crearTicket(datos, archivo) {
+      var pasoImagen = archivo ? subirImagen(archivo) : Promise.resolve(null);
+      return pasoImagen.then(function (token) {
+        var issue = {
+          project_id: PROJECT,
+          tracker_id: TRACKER,
+          subject: datos.asunto,
+          description: datos.descripcion,
+          priority_id: datos.prioridad
+        };
+        if (token) {
+          issue.uploads = [{ token: token, filename: archivo.name, content_type: archivo.type }];
+        }
+        return fetch(HOST + "/issues.json", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Redmine-API-Key": API_KEY },
+          body: JSON.stringify({ issue: issue })
+        });
+      }).then(function (r) {
+        return r.json().then(function (data) {
+          if (!r.ok) {
+            var detalle = data && data.errors ? data.errors.join(", ") : "HTTP " + r.status;
+            throw new Error(detalle);
+          }
+          return data.issue;
+        });
+      });
+    }
+
+    
+    function App() {
+      var _estado = useState("verificando"); var estado = _estado[0], setEstado = _estado[1];
+      var _tickets = useState([]);           var tickets = _tickets[0], setTickets = _tickets[1];
+      var _asunto = useState("");            var asunto = _asunto[0], setAsunto = _asunto[1];
+      var _desc = useState("");              var descripcion = _desc[0], setDescripcion = _desc[1];
+      var _prio = useState(2);               var prioridad = _prio[0], setPrioridad = _prio[1];
+      var _archivo = useState(null);         var archivo = _archivo[0], setArchivo = _archivo[1];
+      var _vista = useState(null);           var vista = _vista[0], setVista = _vista[1];
+      var _aviso = useState(null);           var aviso = _aviso[0], setAviso = _aviso[1];
+      var _envio = useState(false);          var enviando = _envio[0], setEnviando = _envio[1];
+
+      function cargar() {
+        setEstado("verificando");
+        listarTickets().then(function (data) {
+          setTickets(data.issues || []);
+          setEstado("en-linea");
+        }).catch(function () {
+          setEstado("sin-conexion");
+        });
+      }
+
+      useEffect(function () { cargar(); }, []);
+
+      function elegirArchivo(e) {
+        var f = e.target.files && e.target.files[0] ? e.target.files[0] : null;
+        setArchivo(f);
+        setVista(f ? URL.createObjectURL(f) : null);
+      }
+
+      function enviar(e) {
+        e.preventDefault();
+        if (!asunto.trim()) {
+          setAviso({ tipo: "error", texto: "Escribe un asunto para el ticket." });
+          return;
+        }
+        setEnviando(true);
+        setAviso(null);
+        crearTicket({ asunto: asunto.trim(), descripcion: descripcion, prioridad: prioridad }, archivo)
+          .then(function (issue) {
+            setAviso({ tipo: "ok", texto: "Ticket #" + issue.id + " creado correctamente." });
+            setAsunto(""); setDescripcion(""); setPrioridad(2); setArchivo(null); setVista(null);
+            document.getElementById("archivo").value = "";
+            cargar();
+          })
+          .catch(function (err) {
+            setAviso({ tipo: "error", texto: "No se pudo crear el ticket: " + err.message });
+          })
+          .then(function () { setEnviando(false); });
+      }
+
+      var textoEstado = estado === "en-linea" ? "En línea" : estado === "sin-conexion" ? "Sin conexión" : "Verificando…";
+
+      var formulario = h("form", { className: "panel", onSubmit: enviar },
+        h("h2", null, "Nuevo ticket"),
+        h("label", { htmlFor: "asunto" }, "Asunto"),
+        h("input", { id: "asunto", type: "text", value: asunto, onChange: function (e) { setAsunto(e.target.value); } }),
+        h("label", { htmlFor: "descripcion" }, "Descripción"),
+        h("textarea", { id: "descripcion", value: descripcion, onChange: function (e) { setDescripcion(e.target.value); } }),
+        h("label", { htmlFor: "prioridad" }, "Prioridad"),
+        h("select", { id: "prioridad", value: prioridad, onChange: function (e) { setPrioridad(Number(e.target.value)); } },
+          PRIORIDADES.map(function (p) { return h("option", { key: p.id, value: p.id }, p.nombre); })
+        ),
+        h("label", { htmlFor: "archivo" }, "Imagen adjunta"),
+        h("input", { id: "archivo", type: "file", accept: "image/*", onChange: elegirArchivo }),
+        vista ? h("img", { className: "miniatura", src: vista, alt: "Vista previa de la imagen" }) : null,
+        h("button", { type: "submit", disabled: enviando }, enviando ? "Enviando…" : "Crear ticket"),
+        aviso ? h("div", { className: "aviso " + aviso.tipo, role: "status" }, aviso.texto) : null
+      );
+
+      var lista = h("section", { className: "panel" },
+        h("div", { className: "cabecera-lista" },
+          h("h2", null, "Tickets del proyecto"),
+          h("button", { type: "button", className: "secundario", onClick: cargar }, "Actualizar")
+        ),
+        tickets.length === 0
+          ? h("p", { className: "vacio" }, estado === "sin-conexion"
+              ? "No se pudo conectar con Redmine. Revisa que la VM esté encendida y la API key."
+              : "Todavía no hay tickets. Crea el primero con el formulario.")
+          : h("ul", { className: "tickets" },
+              tickets.map(function (t) {
+                return h("li", { key: t.id },
+                  h("div", { className: "ticket-titulo" }, "#" + t.id + " " + t.subject),
+                  h("div", { className: "ticket-meta" },
+                    (t.status ? t.status.name : "") + " · " + (t.priority ? t.priority.name : ""))
+                );
+              })
+            )
+      );
+
+      return h("div", { className: "pagina" },
+        h("header", null,
+          h("h1", null, "Sistema de Tickets"),
+          h("span", { className: "estado" },
+            h("span", { className: "punto " + estado }),
+            textoEstado)
+        ),
+        h("div", { className: "grid" }, formulario, lista)
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+  </script>
+</body>
+</html>

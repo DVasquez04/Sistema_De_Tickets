@@ -1,0 +1,19 @@
+### Configuración
+@host = http://192.168.56.10
+@key = fc5dc5f6a218e204b33b95c74548fd525b8e8f7d
+@project = 1
+
+### Crear un nuevo issue (ticket)
+POST {{host}}/issues.json
+Content-Type: application/json
+X-Redmine-API-Key: {{key}}
+
+{
+  "issue": {
+    "project_id": {{project}},
+    "subject": "Ticket de prueba desde API REST",
+    "description": "Creado con la API REST de Redmine.",
+    "priority_id": 2,
+    "tracker_id": 1
+  }
+}
